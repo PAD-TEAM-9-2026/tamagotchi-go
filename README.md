@@ -1764,9 +1764,9 @@ and role in one PostGIS-enabled PostgreSQL container.
 | Gateway | `victoriamutruc/gateway:5.0.1` | `sha256:ce5812e5a48b2693d1657fb356aaa867d3bc959da90287e0e8661f042abf50b2` | 3000 |
 | Service Discovery | `patriciamoraru/service-discovery:5.0.0` | `sha256:137d59732f1b8df100ee386d5923cdbaf397693769b8cc152fb4484b3ae9682b` | 3009 (loopback) |
 | Message Broker | `sergedbs/message-broker:5.0.0` | `sha256:a6b6f36d7aff11c3ccf00283752d1779123431c7e364647969918a4f50e4db09` | 3010 (loopback) |
-| User Management | `patriciamoraru/user-management:5.0.2` | `sha256:9810adac62bc4f1b17faf0eee481dd60eb3fff131b4afad68567c56254e0cc9c` | internal |
+| User Management | `patriciamoraru/user-management:5.0.3` | `sha256:455ddb34e64cef51d8349d9b1281c27bc215c582c0dd09615ff6e354f9787e80` | internal |
 | Tamagotchi | `victoriamutruc/tamagotchi:5.0.1` | `sha256:84795f06dbc78819bb7e506ed3e95515e09a4ca9327f01d2de518d431d9e12da` | internal |
-| Battle | `patriciamoraru/battle:5.0.1` | `sha256:91184d8f6d2a0bc746a8608bba21ed913b479b6ca7bc92967921c89a2eea95f4` | internal |
+| Battle | `patriciamoraru/battle:5.0.2` | `sha256:1447e698be3715da7f394aedfd40f034a6abebd84cbeb4527255f4d3729f45f6` | internal |
 | Guild | `mihaelacatan/guild-service:5.0.1` | `sha256:f600121182b34e279a74e369be51d39f92826d67dcae761b5756f4d8f1366ea4` | internal; socket balancer 3004 |
 | Package Registry | `mihaelacatan/package-registry-service:5.0.1` | `sha256:170e69899d592dc10b3a11e1c7adb47ec22bdc7c2ddccce69b0ec67059d147e1` | internal |
 | Map | `sergedbs/map:5.0.0` | `sha256:afe5d46219fd928b08175c26d386d40879742cb6f4c4d9263dea2a74962261ca` | internal |
