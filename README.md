@@ -1765,13 +1765,13 @@ and role in one PostGIS-enabled PostgreSQL container.
 | Service Discovery | `patriciamoraru/service-discovery:5.0.0` | `sha256:137d59732f1b8df100ee386d5923cdbaf397693769b8cc152fb4484b3ae9682b` | 3009 (loopback) |
 | Message Broker | `sergedbs/message-broker:5.0.0` | `sha256:a6b6f36d7aff11c3ccf00283752d1779123431c7e364647969918a4f50e4db09` | 3010 (loopback) |
 | User Management | `patriciamoraru/user-management:5.0.2` | `sha256:9810adac62bc4f1b17faf0eee481dd60eb3fff131b4afad68567c56254e0cc9c` | internal |
-| Tamagotchi | `victoriamutruc/tamagotchi:5.0.0` | `sha256:c945a4deab73d2aa60d31633f5a65138b64d43e31a8b08ae399608ec83c281a0` | internal |
+| Tamagotchi | `victoriamutruc/tamagotchi:5.0.1` | `sha256:84795f06dbc78819bb7e506ed3e95515e09a4ca9327f01d2de518d431d9e12da` | internal |
 | Battle | `patriciamoraru/battle:5.0.1` | `sha256:91184d8f6d2a0bc746a8608bba21ed913b479b6ca7bc92967921c89a2eea95f4` | internal |
 | Guild | `mihaelacatan/guild-service:5.0.0` | `sha256:14aad0dc97630b0ae4c11635e641bcf6e0949135fef08e3454b0b431724d303a` | internal; socket balancer 3004 |
 | Package Registry | `mihaelacatan/package-registry-service:5.0.0` | `sha256:1ce33681c9af9ca52350f5136fd7e405c75d8d40df533316b55d0ceffd84ebf0` | internal |
 | Map | `sergedbs/map:5.0.0` | `sha256:afe5d46219fd928b08175c26d386d40879742cb6f4c4d9263dea2a74962261ca` | internal |
 | Monster Raid | `sergedbs/monster-raid:5.0.0` | `sha256:3d7d845c4b0bcc074c4e9349eaf926349a10563fa7c1ca9659f1bdf5b8980fb2` | internal |
-| Notification | `victoriamutruc/notification:5.0.0` | `sha256:e288083e6114b8cb508df89f0d37bceea56802d05ffe2b3edda56a765aac411e` | internal |
+| Notification | `victoriamutruc/notification:5.0.1` | `sha256:5377a28397faaa119cc90252b2779fc771042d3bbf4896dae5f6e338fe08d747` | internal |
 | ETL Service (`compose.warehouse.yaml`) | `mihaelacatan/etl-service:5.0.1` | `sha256:92f022507350b843faf7a227bf32c786fd7caafc11d1c43f99a1a1fd74fe610c` | 3011 (loopback) |
 
 These numeric images are published for AMD64 and ARM64 and pinned by digest.
