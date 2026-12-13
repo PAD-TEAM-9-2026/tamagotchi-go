@@ -357,7 +357,7 @@ services:
     healthcheck: *ready-node
 
   guild:
-    image: mihaelacatan/guild-service:5.0.0@sha256:14aad0dc97630b0ae4c11635e641bcf6e0949135fef08e3454b0b431724d303a
+    image: mihaelacatan/guild-service:5.0.1@sha256:f600121182b34e279a74e369be51d39f92826d67dcae761b5756f4d8f1366ea4
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -416,7 +416,7 @@ services:
       retries: 10
 
   registry:
-    image: mihaelacatan/package-registry-service:5.0.0@sha256:1ce33681c9af9ca52350f5136fd7e405c75d8d40df533316b55d0ceffd84ebf0
+    image: mihaelacatan/package-registry-service:5.0.1@sha256:170e69899d592dc10b3a11e1c7adb47ec22bdc7c2ddccce69b0ec67059d147e1
     restart: unless-stopped
     pull_policy: always
     deploy:
