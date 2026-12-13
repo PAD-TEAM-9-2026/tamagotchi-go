@@ -280,7 +280,7 @@ services:
       retries: 24
 
   tamagotchi:
-    image: victoriamutruc/tamagotchi:5.0.0@sha256:c945a4deab73d2aa60d31633f5a65138b64d43e31a8b08ae399608ec83c281a0
+    image: victoriamutruc/tamagotchi:5.0.1@sha256:84795f06dbc78819bb7e506ed3e95515e09a4ca9327f01d2de518d431d9e12da
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -320,7 +320,7 @@ services:
     healthcheck: *ready-node
 
   notification:
-    image: victoriamutruc/notification:5.0.0@sha256:e288083e6114b8cb508df89f0d37bceea56802d05ffe2b3edda56a765aac411e
+    image: victoriamutruc/notification:5.0.1@sha256:5377a28397faaa119cc90252b2779fc771042d3bbf4896dae5f6e338fe08d747
     restart: unless-stopped
     pull_policy: always
     deploy:
