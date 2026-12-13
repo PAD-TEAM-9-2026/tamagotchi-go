@@ -164,7 +164,7 @@ services:
 
   # User Management starts before the broker, which reads its keys at startup (contracts/identity.md).
   user-management:
-    image: patriciamoraru/user-management:5.0.2@sha256:9810adac62bc4f1b17faf0eee481dd60eb3fff131b4afad68567c56254e0cc9c
+    image: patriciamoraru/user-management:5.0.3@sha256:455ddb34e64cef51d8349d9b1281c27bc215c582c0dd09615ff6e354f9787e80
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -456,7 +456,7 @@ services:
     healthcheck: *ready-node
 
   battle:
-    image: patriciamoraru/battle:5.0.1@sha256:91184d8f6d2a0bc746a8608bba21ed913b479b6ca7bc92967921c89a2eea95f4
+    image: patriciamoraru/battle:5.0.2@sha256:1447e698be3715da7f394aedfd40f034a6abebd84cbeb4527255f4d3729f45f6
     restart: unless-stopped
     pull_policy: always
     deploy:
