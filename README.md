@@ -34,12 +34,15 @@ Each service has its own private repository. They are linked here as submodules.
 | Gateway | `services/gateway` | Shared by the team |
 | Service Discovery | `services/service-discovery` | Shared by the team |
 | Message Broker | `services/message-broker` | Shared by the team |
+| ETL Service | `services/etl` | Shared by the team |
 
 
 ## Service boundaries
 
 Each service owns one part of the game and one database. Nothing reads another
-service's tables.
+service's tables, with one exception: the ETL service reads them for the data warehouse
+through the read-only `etl_reader` role, and only the columns each owner grants it
+(see [Data warehouse](#data-warehouse)).
 
 | Service | Owns | Does not own |
 |---|---|---|
@@ -54,6 +57,7 @@ service's tables.
 | Gateway | REST routing, caller validation, correlation and negotiation | Game rules, domain data, databases, events |
 | Service Discovery | In-memory instance registry, health polling, transport/subscription metadata, failure removal and developer alerts | Domain data, authentication, application request routing |
 | Message Broker | Durable admission/fan-out, delivery leases, gRPC routing, load balancing, instance breakers and administrative inspection | Domain effects, user account data or cross-service SQL |
+| ETL Service | The data warehouse: its star schema, the extract runner, the run history and the admin run endpoints | Any service's data or rules (it only copies granted columns, read-only), personal data, request routing |
 
 Two rules keep the boundaries honest. Battle decides, Tamagotchi applies.
 Package Registry holds configuration, the runtime services hold state.
@@ -103,31 +107,12 @@ collection emptied by loss, and both are gone.
 
 ## Architecture
 
-![Architecture: clients reach the Gateway over REST, and the Gateway sends every public operation to the custom Message Broker over mTLS gRPC; the broker queues, balances and delivers calls to the two replicas of each service, carries typed service-to-service calls and outbox events through topics and subscriber queues, and keeps its work in its own PostgreSQL database; Service Discovery gives the broker instances, load and subscriptions and sends alerts to Discord; Prometheus, Grafana and Jaeger collect metrics and traces; Guild chat sockets and the JWKS bootstrap stay direct](docs/img/architecture_diagram.png)
+![Architecture: clients reach the Gateway over REST, and the Gateway sends every public operation to the custom Message Broker over mTLS gRPC; the broker queues, balances and delivers calls to the two replicas of each service, carries typed service-to-service calls and outbox events, and runs the 2PC coordinator and the saga orchestrator for battle settlement; every database, the broker's included, lives on a three-node Patroni PostgreSQL cluster behind pg-haproxy (:5000 primary, :5001 replicas); domain services cache reads in three Valkey shards through a client-side consistent-hashing ring; the ETL service extracts from the replicas into the warehouse; Service Discovery tracks instances and sends alerts to Discord; Prometheus, Grafana and Jaeger collect metrics and traces; Guild chat sockets and the JWKS reads stay direct](docs/img/architecture_diagram.png)
 
 Every public API request goes Client → Gateway → Message Broker → service, and
 services call each other and publish events only through the Broker. There is no
 RabbitMQ and no service-to-service HTTP. `deploy/compose.yaml` defines this stack with numeric image pins; see
 [Deployment](#deployment) for publication and startup requirements.
-
-```mermaid
-flowchart LR
-    Client[Client] -->|HTTP / JSON| Gateway
-    Gateway -->|mTLS Call / user assertion| Broker[Message Broker]
-    Broker -->|Execute / signed context| Services[Domain replicas]
-    Services -->|Typed Call / service token| Broker
-    Services -->|Outbox Publish| Broker
-    Broker -->|Deliver / receipt deduplication| Subscribers[Subscriber replicas]
-    Broker --> BrokerDB[(Broker PostgreSQL)]
-    Broker -->|Instances and load| Discovery[Service Discovery]
-    Services -->|Status and subscriptions| Discovery
-    Discovery -->|Health / load alerts| Discord
-    Client -->|Negotiated WebSocket| Guild[Guild replicas / socket ingress]
-    Prometheus -->|Metrics| Broker
-    Prometheus -->|Metrics| Services
-    Broker -->|Log export, read only| Logs[(Service log volumes)]
-    Grafana --> Prometheus
-```
 
 Each domain service owns its database, effects and authorization. Synchronous
 service dependencies become typed gRPC calls through Broker; committed facts
@@ -214,6 +199,30 @@ service (`GET /v1/logs/download?from=&to=&correlation_id=`). Its internal gRPC
 listener is 5010 and its metrics port 9090. [Structured log volumes](deploy/log-volumes.md)
 and [Monitoring](deploy/monitoring.md) describe the log and metrics setup.
 
+#### Settlement inspection
+
+Use a User Management access token with the `admin` role on the Broker
+management port. These read-only routes require a Broker image with the
+coordinator and `BROKER_GRPC_ENABLED=true`.
+
+| Route | Result |
+|---|---|
+| `GET /v1/transactions?limit=20` | Recent 2PC attempts in `items`, newest update first |
+| `GET /v1/transactions/{id}` | One 2PC attempt with its decision and participant progress |
+| `GET /v1/sagas?limit=20` | Sagas in `items`, newest first, with `next_before` or `null` |
+| `GET /v1/sagas/{id}` | One saga with its outcome and every step |
+
+Both lists accept `limit` from 1 to 100 and default to 20. For the saga list,
+omit `state` for all states and pass `next_before` as `before` to continue.
+Look up a 2PC attempt by `transaction_id`, including any retry suffix. Its
+view contains `battle_id`, `state`, `decision`, `reason`, `access_outcome`,
+`updated_at`, and each participant's `service`, `prepared`, `settled`, and
+`reason`. Look up a saga by `saga_id`, the battle UUID. Its view includes
+`state`, `outcome`, `access_outcome`, `reason`, timestamps, and step progress
+with attempt counts and `next_attempt_at`. The views expose progress and
+reasons. See the [settlement contract](contracts/transactions.md) for state
+and recovery semantics.
+
 ## Technologies
 
 | Service | Stack | Database | Why |
@@ -228,6 +237,7 @@ and [Monitoring](deploy/monitoring.md) describe the log and metrics setup.
 | Monster Raid | C#, ASP.NET Core, EF Core | PostgreSQL | Counters under concurrent attacks |
 | Gateway | Python 3.13, FastAPI, Uvicorn, HTTPX, uv | None | Public authentication/mapping and bounded broker dispatch |
 | Message Broker | Java 21, Spring Boot, gRPC, JDBC | Dedicated PostgreSQL | Durable queues, routing, workers and administrative inspection |
+| ETL Service | Python 3.13, FastAPI, psycopg 3, uv | Dedicated PostgreSQL (the warehouse) | Set-based SQL extracts written as YAML by each owner; read-only access to the service databases |
 
 The domain services use TypeScript and C#. Gateway uses Python with uv 0.12.23
 and a checked dependency lock. It has no database or event publisher.
@@ -288,6 +298,39 @@ mechanisms carry it:
 - **Outbox.** A state change and its event commit in one transaction. A poller publishes the row after commit, so nothing is announced for work that rolled back.
 - **Idempotency-Key.** Required on every command that is not naturally repeatable. A retry after a timeout does not double an award.
 - **Consumer dedupe.** Every consumer stores `event_id` under a unique constraint, so at-least-once delivery becomes one effect.
+
+### Data warehouse
+
+Questions that span services (battles per day, currency flow, popular packages, guild
+sizes) are answered from a separate warehouse database, never by joining service
+databases at runtime. The ETL service (`services/etl`) reads every service database
+through the read-only `etl_reader` role, which sees only the columns each owner grants,
+and loads a star schema of dimensions and facts into the warehouse every few minutes.
+Each owner writes the extract files for their own data. No personal data is copied.
+The tables, the extract format, incremental loading and the run endpoints are in
+[contracts/warehouse.md](contracts/warehouse.md).
+
+#### ETL run management
+
+Use a User Management access token with the `admin` role directly on the ETL
+port (3011 with the warehouse overlay).
+
+| Route | Result |
+|---|---|
+| `POST /v1/etl/runs` | `202` with the running `EtlRun`, or `409 etl_run_in_progress` with the existing `run_id` |
+| `GET /v1/etl/runs?limit=20` | `200` with an `EtlRunPage`, newest first, `limit` 1 to 100 |
+| `GET /v1/etl/runs/{runId}` | `200` with the `EtlRun` and its `extracts`, or `404 run_not_found` |
+
+- [`EtlRun`](contracts/warehouse.md#etlrun) contains `run_id`, `trigger`
+  (`STARTUP`, `SCHEDULED`, or `MANUAL`), `status` (`RUNNING`, `SUCCEEDED`,
+  `PARTIAL`, or `FAILED`), `started_at`, and `finished_at` (null while running).
+- [`EtlRunPage`](contracts/warehouse.md#etlrunpage) contains `items` and an
+  opaque `next_before`. Pass it as `before` to continue. It is null on the
+  last page.
+- [`ExtractRun`](contracts/warehouse.md#extractrun) contains `file`, `table`,
+  `status` (`SUCCEEDED`, `FAILED`, or `REJECTED`), `rows_read`, `rows_upserted`,
+  `watermark_before`, `watermark_after`, `duration_ms`, and a redacted `error`
+  or null. Poll the run detail until it reaches a terminal status.
 
 ## Communication contract
 
@@ -1216,6 +1259,11 @@ the freshness window return `STALE`; observations older than the stored reading
 return `OUT_OF_ORDER`. A timestamp more than 60 seconds ahead returns
 `400 invalid_timestamp`. Refresh shared locations before a demonstration.
 
+With the optional sharded cache enabled, the self-only single-location GET
+reports `X-Cache: HIT` or `MISS` and uses a two-second TTL. Invalidation follows
+committed writes; a concurrent late read fill can remain stale until expiry.
+Nearby queries and encounter/visibility decisions always bypass that cache.
+
 Friends and enemies are visible while their location is fresh. Strangers appear
 within 6 metres, which is configurable.
 
@@ -1249,6 +1297,11 @@ Creation and cancellation require the Guild leader. Attacks require membership
 and a verified user matching `user_id`. Global listing requires a user; a guild
 filter requires membership. User detail/leaderboard reads require membership;
 verified service reads require `raid:read`. Plain identity headers grant no access.
+
+The optional single-raid display cache reports `X-Cache: HIT` or `MISS` with a
+two-second TTL. Membership is rechecked even on hits. Committed mutations and
+occurrence cancellation invalidate it; combat, admission, lists and leaderboards
+use current database state rather than this cached display response.
 
 Creation requires an active occurrence inside its availability window. Raid
 expiry is the earlier of configured duration and `available_until`. Boss
@@ -1502,6 +1555,42 @@ const response = await gateway.request('POST', '/v1/tasks', {
 Guild and Package-registry use this kit. Copy it with the discovery files and wire it up in
 the service's HTTP client layer.
 
+### TypeScript cache kit
+
+[`kits/typescript/cache/`](kits/typescript/cache/) implements the sharded read cache of
+[contracts/cache.md](contracts/cache.md): the consistent-hashing ring, cache-aside reads,
+invalidation, the per-node down window and `cache_requests_total`. Copy `src/cache/` and
+`tests/cache/` into the service root, and `contracts/cache-ring-vectors.json` into
+`tests/cache/` (or point `CACHE_RING_VECTORS` at it). It needs `ioredis`, `prom-client`, a
+logger at `src/lib/logger.ts` and `vitest`.
+
+| File | Holds |
+|---|---|
+| `ring.ts` | `parseNodes(CACHE_NODES)`, `buildRing(names)`, `locate(ring, key)`, `hash64(text)` |
+| `keys.ts` | `cacheKey(service, resource, id, query?)` with the normalized query hash |
+| `cache.ts` | `createCache({ service, nodes, registry })` with `read`, `invalidate`, `nodeFor`, `close`; `readCacheNodes()`; `X_CACHE` |
+| `valkey.ts` | The `ioredis` client per node: 50 ms command timeout, no offline queue |
+| `log.ts` | Re-exports the service logger |
+
+Wiring:
+
+```ts
+const cache = createCache({ service: 'tamagotchi', nodes: readCacheNodes(), registry: metrics.registry });
+
+const { entry, cache: status } = await cache.read(cacheKey('tamagotchi', 'creature', id), 60, async () => {
+  const creature = await repository.findCreature(id);
+  return creature === undefined ? null : { body: creature, etag: etagOf(creature) };
+});
+res.setHeader(X_CACHE, status);
+
+// after the write commits
+await cache.invalidate([cacheKey('tamagotchi', 'creature', id)]);
+```
+
+`read` never throws for cache failures: an error or a command over 50 ms marks the node down
+for 10 s and the value comes from `load`. Reads skipped while a node is down count as `error`.
+Unset `CACHE_NODES` turns the cache off.
+
 ### C# discovery kit
 
 [`kits/csharp/discovery/`](kits/csharp/discovery/) is the same kit for the ASP.NET Core
@@ -1588,6 +1677,61 @@ dependency into a 502 keeps working. The handler owns the timeout: `AddGatewayBr
 counts. Every client that calls the Gateway shares one breaker, since there is one Gateway.
 The breaker only logs; removing instances is the Gateway's job.
 
+### C# cache kit
+
+[`kits/csharp/cache/`](kits/csharp/cache/) is the sharded cache for the ASP.NET Core services:
+the consistent-hashing ring of [`contracts/cache.md`](contracts/cache.md) and cache-aside reads
+over the Valkey shards. Everything is in the namespace `Tamagotchi.Cache`. Copy `src/Cache/` into
+the service's web project and `tests/Cache/` into its test project. It needs .NET 9 or later, the
+ASP.NET Core shared framework and `StackExchange.Redis` 3.4.31; the tests use xUnit only.
+
+| File | Holds |
+|---|---|
+| `HashRing.cs` | the ring: 128 points per node name, the first 8 bytes of `MD5("{name}#{i}")` big-endian, a key goes to the first point at or after the first 8 bytes of `MD5(key)`, wrapping; ties go to the lower name |
+| `CacheNodes.cs` | `CacheNodes.Parse` for `CACHE_NODES` (`cache-0=cache-0:6379,…`). Empty or missing means no cache |
+| `CacheKeys.cs` | `{service}:v1:{resource}:{id}[:{first 16 hex of sha256(normalized query)}]`; the query is sorted, so parameter order does not change the key |
+| `ShardedCache.cs` | `GetOrLoadAsync` (cache-aside), `InvalidateAsync`, the stored `{body, etag, cached_at}`, `CacheLookup.Header` for `X-Cache` |
+| `NodeHealth.cs` | a node that failed or took longer than 50 ms is skipped for 10 s |
+| `ValkeyCacheNode.cs` | one shard through `StackExchange.Redis` |
+| `CacheExtensions.cs` | `AddShardedCache` |
+
+Wiring and use:
+
+```csharp
+using Tamagotchi.Cache;
+
+builder.Services.AddSingleton<ICacheObserver, MyCacheMetrics>(); // counts cache_requests_total{service,node,result}
+builder.Services.AddShardedCache(builder.Configuration, "battle");
+
+// read
+var lookup = await cache.GetOrLoadAsync(
+    CacheKeys.For("battle", "battle", battleId.ToString()), TimeSpan.FromMinutes(5),
+    ct => LoadBattleAsync(battleId, ct), ct);
+http.Response.Headers[CacheLookup<BattleView>.HeaderName] = lookup.Header; // X-Cache: HIT | MISS
+
+// write path, after the database commit
+await cache.InvalidateAsync(CacheKeys.For("battle", "battle", battleId.ToString()), ct);
+```
+
+The cache is optional. A node that is down, slow or failing is skipped for 10 seconds and the
+value comes from the database, so a cache problem is never an error for the caller. Its keys
+do not move to another node; only a change of `CACHE_NODES` changes the ring. A result of
+`null` (not found) is not stored. Every TTL is above zero and at most one hour; `null` (no
+expiry) is only for immutable versioned config. Never cache tokens, password hashes or other
+secrets, and put the user id in the key of anything specific to one user. The kit logs only
+the node name and the error type, never a key.
+
+`ICacheObserver.Record(service, node, result)` receives every result, with `result` one of
+`hit`, `miss` or `error`; a request skipped because its node is down counts as `error`. The
+service adds it to its own Prometheus counter, so the kit depends on no metrics library.
+
+The tests check the ring against [`contracts/cache-ring-vectors.json`](contracts/cache-ring-vectors.json),
+every key's hash and every expected node, so the C# and TypeScript rings place every key on the
+same node. Copy the file into the test project as content copied to the output directory, or set
+`CACHE_RING_VECTORS` to its path; without either that test has nothing to check.
+
+Change the kit here first, then copy it into every service that uses it.
+
 ## Image publication
 
 Release, code, package and image versions use `X.Y.Z`: integration milestone,
@@ -1617,17 +1761,18 @@ and role in one PostGIS-enabled PostgreSQL container.
 
 | Service | Image | Digest | Host port |
 |---|---|---|---|
-| Gateway | `victoriamutruc/gateway:4.0.1` | `sha256:95b977df4c8041b8779e339960fef1224708dfeca38750d70036801621992012` | 3000 |
-| Service Discovery | `patriciamoraru/service-discovery:4.0.0` | `sha256:3b2564d5069654f765ad5f90acc7f0a32ef7d73569355aeea35fe59924a1404e` | 3009 (loopback) |
-| Message Broker | `sergedbs/message-broker:4.0.0` | `sha256:2f90a0d797a801d2dbf4a9fe7c3f5f5e8e9f76b1c138a0343063047308ddb8b2` | 3010 (loopback) |
-| User Management | `patriciamoraru/user-management:4.0.1` | `sha256:a2e32dd58b7a5b2111ecfcb460b4ecf0b660b77c3927d782def914b80704a25c` | internal |
-| Tamagotchi | `victoriamutruc/tamagotchi:4.0.0` | `sha256:27925856c193d6376dcd6da59e1ecea87ab1e1162d1ec84f9a96258ac0224bfc` | internal |
-| Battle | `patriciamoraru/battle:4.0.1` | `sha256:3117a21eb09ca0aa5e85039d2eaa26541f6dd8edee3dab367ea732b73082d409` | internal |
-| Guild | `mihaelacatan/guild-service:4.0.0` | `sha256:b5636ab96411277abac11e9515edb82534800e802f081e715244def01ba9d138` | internal; socket balancer 3004 |
-| Package Registry | `mihaelacatan/package-registry-service:4.0.0` | `sha256:d9f9067481beeacaf2beeda512422018b3c91d9f4c8f490c2ba63ca7fc1c91cd` | internal |
-| Map | `sergedbs/map:4.0.1` | `sha256:eeb02a6fad0bd761fed4c82032a18949a8c6399d6ffa8b7ba9b39d0757f3b8f5` | internal |
-| Monster Raid | `sergedbs/monster-raid:4.0.1` | `sha256:4ef141622e2eb82a5d335542d1592867a7113f3f42b4c6af9ee7f13b0bd13bb4` | internal |
-| Notification | `victoriamutruc/notification:4.0.0` | `sha256:c2e0a4fa603640d9d6fe8603388ff70949a92b96c84b7258071cc7177f9a2f27` | internal |
+| Gateway | `victoriamutruc/gateway:5.0.1` | `sha256:ce5812e5a48b2693d1657fb356aaa867d3bc959da90287e0e8661f042abf50b2` | 3000 |
+| Service Discovery | `patriciamoraru/service-discovery:5.0.0` | `sha256:137d59732f1b8df100ee386d5923cdbaf397693769b8cc152fb4484b3ae9682b` | 3009 (loopback) |
+| Message Broker | `sergedbs/message-broker:5.0.0` | `sha256:a6b6f36d7aff11c3ccf00283752d1779123431c7e364647969918a4f50e4db09` | 3010 (loopback) |
+| User Management | `patriciamoraru/user-management:5.0.3` | `sha256:455ddb34e64cef51d8349d9b1281c27bc215c582c0dd09615ff6e354f9787e80` | internal |
+| Tamagotchi | `victoriamutruc/tamagotchi:5.0.1` | `sha256:84795f06dbc78819bb7e506ed3e95515e09a4ca9327f01d2de518d431d9e12da` | internal |
+| Battle | `patriciamoraru/battle:5.0.2` | `sha256:1447e698be3715da7f394aedfd40f034a6abebd84cbeb4527255f4d3729f45f6` | internal |
+| Guild | `mihaelacatan/guild-service:5.0.1` | `sha256:f600121182b34e279a74e369be51d39f92826d67dcae761b5756f4d8f1366ea4` | internal; socket balancer 3004 |
+| Package Registry | `mihaelacatan/package-registry-service:5.0.1` | `sha256:170e69899d592dc10b3a11e1c7adb47ec22bdc7c2ddccce69b0ec67059d147e1` | internal |
+| Map | `sergedbs/map:5.0.0` | `sha256:afe5d46219fd928b08175c26d386d40879742cb6f4c4d9263dea2a74962261ca` | internal |
+| Monster Raid | `sergedbs/monster-raid:5.0.0` | `sha256:3d7d845c4b0bcc074c4e9349eaf926349a10563fa7c1ca9659f1bdf5b8980fb2` | internal |
+| Notification | `victoriamutruc/notification:5.0.1` | `sha256:5377a28397faaa119cc90252b2779fc771042d3bbf4896dae5f6e338fe08d747` | internal |
+| ETL Service (`compose.warehouse.yaml`) | `mihaelacatan/etl-service:5.0.1` | `sha256:92f022507350b843faf7a227bf32c786fd7caafc11d1c43f99a1a1fd74fe610c` | 3011 (loopback) |
 
 These numeric images are published for AMD64 and ARM64 and pinned by digest.
 The `compose.source.yaml` overlay can instead build reviewed local checkouts.
@@ -1648,9 +1793,24 @@ docker compose up -d --wait
 | `compose.source.yaml` | Builds every service from the `*_SOURCE` checkouts in `.env` as `tamagotchi-go/<service>:local` |
 | `compose.monitoring.yaml` | Prometheus and Grafana, see [Monitoring](deploy/monitoring.md) |
 | `compose.tracing.yaml` | Jaeger and the OpenTelemetry settings of every service |
+| `compose.cache.yaml` | Valkey shards `cache-0..2` and `CACHE_NODES` for every domain service, see [contracts/cache.md](contracts/cache.md) |
+| `compose.warehouse.yaml` | The data warehouse database `warehouse` (loopback port 5433) and the ETL service `etl` that loads it at startup and every 5 minutes, with its admin run endpoints on loopback port 3011, see [contracts/warehouse.md](contracts/warehouse.md) |
+| `compose.demo.yaml` | The demo switches: `FAULT_INJECTION_ENABLED` for Tamagotchi and User Management, whose `POST /v1/admin/faults` is then reachable on loopback ports 3103-3104 and 3101-3102 (one per replica), and Battle's `SETTLEMENT_MODE` (`2pc` by default, or `saga` from `.env`). Never in the release stack |
 
 Combine them with repeated `-f`, for example
 `docker compose -f compose.yaml -f compose.monitoring.yaml up -d`.
+
+For Lab 5, `./up.sh lab5` combines `compose.yaml` with every Lab 5 overlay present
+(`ha`, `cache`, `warehouse`, `monitoring`, `tracing`, `demo`, in that order) and runs
+`up -d --wait`. `--only cache,demo` picks overlays, and anything after it goes to
+`docker compose`:
+
+```bash
+./up.sh lab5                         # whole Lab 5 stack
+./up.sh lab5 --only cache,demo       # base stack with the cache and the demo switches
+./up.sh lab5 ps                      # any compose command on the same files
+./up.sh lab5 files                   # print the compose files it would use
+```
 
 Startup order is databases and log volumes, Discovery, User Management (it
 serves the issuer keys the Broker checks), the Broker, the domain services and
@@ -1713,6 +1873,23 @@ needs the outbox, the idempotency receipts, the combat snapshot columns and the 
 before the new images start. If a migration was applied by hand earlier, add its row to `__EFMigrationsHistory` first.
 User Management and Battle 4.0.0 also need the nullable `OutboxMessages.TraceParent` column (`AddOutboxTraceParent`), so a volume
 created before it must run the same `upgrade.sql`.
+The Lab 5 builds of User Management and Battle add `TxOutcomes` (two-phase commit outcomes) to both, `InjectedFaults` (the demo fault
+switch) and `ReversedBattles` (settlement reversals) to User Management, and read grants for the warehouse's `etl_reader` role, which
+are skipped where the role does not exist yet. A volume created before them must run the same `upgrade.sql`.
+
+A fresh volume gets `etl_reader` from `init-service-databases.sh`, which creates it (read-only by default, password
+`ETL_READER_PASSWORD`, `CONNECT` on every service database) before any schema is loaded, so those grants apply. On a volume created
+earlier, create the role before running `upgrade.sql`, as the `postgres` user:
+
+```sql
+CREATE ROLE etl_reader LOGIN PASSWORD '<ETL_READER_PASSWORD>';
+ALTER ROLE etl_reader SET default_transaction_read_only = on;
+-- once per service database:
+GRANT CONNECT ON DATABASE user_management TO etl_reader;
+```
+
+If `upgrade.sql` already ran without the role, its grants were skipped and are not retried, because the migration is recorded as
+applied: run the `GRANT` lines of its `etl_reader` block by hand, as the service's database user.
 
 Map and Monster Raid 4.0.1 apply their own startup migrations, adding nullable
 `event_outbox.trace_parent` (Map 006, Raid 012) to preserve request-to-event traces.

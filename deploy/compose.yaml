@@ -34,6 +34,9 @@ services:
     image: postgis/postgis:17-3.6-alpine
     restart: unless-stopped
     platform: linux/amd64
+    # Two-phase commit participants (User Management, Tamagotchi, Battle) prepare their part with PREPARE TRANSACTION, which
+    # PostgreSQL refuses while this is 0, its default. The HA overlay sets the same value on every Patroni node.
+    command: ["postgres", "-c", "max_prepared_transactions=64"]
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: postgres
@@ -62,6 +65,7 @@ services:
       NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:-notification}
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?set NOTIFICATION_DB_PASSWORD in .env}
       NOTIFICATION_DB_NAME: ${NOTIFICATION_DB_NAME:-notification}
+      ETL_READER_PASSWORD: ${ETL_READER_PASSWORD:?set ETL_READER_PASSWORD in .env}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -130,7 +134,7 @@ services:
       - notification-logs:/owned/notification
 
   service-discovery:
-    image: patriciamoraru/service-discovery:4.0.0@sha256:3b2564d5069654f765ad5f90acc7f0a32ef7d73569355aeea35fe59924a1404e
+    image: patriciamoraru/service-discovery:5.0.0@sha256:137d59732f1b8df100ee386d5923cdbaf397693769b8cc152fb4484b3ae9682b
     restart: unless-stopped
     pull_policy: always
     <<: *logs
@@ -160,7 +164,7 @@ services:
 
   # User Management starts before the broker, which reads its keys at startup (contracts/identity.md).
   user-management:
-    image: patriciamoraru/user-management:4.0.1@sha256:a2e32dd58b7a5b2111ecfcb460b4ecf0b660b77c3927d782def914b80704a25c
+    image: patriciamoraru/user-management:5.0.3@sha256:455ddb34e64cef51d8349d9b1281c27bc215c582c0dd09615ff6e354f9787e80
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -213,7 +217,7 @@ services:
       retries: 12
 
   message-broker:
-    image: sergedbs/message-broker:4.0.0@sha256:2f90a0d797a801d2dbf4a9fe7c3f5f5e8e9f76b1c138a0343063047308ddb8b2
+    image: sergedbs/message-broker:5.0.0@sha256:a6b6f36d7aff11c3ccf00283752d1779123431c7e364647969918a4f50e4db09
     restart: unless-stopped
     pull_policy: always
     <<: *logs
@@ -276,7 +280,7 @@ services:
       retries: 24
 
   tamagotchi:
-    image: victoriamutruc/tamagotchi:4.0.0@sha256:27925856c193d6376dcd6da59e1ecea87ab1e1162d1ec84f9a96258ac0224bfc
+    image: victoriamutruc/tamagotchi:5.0.1@sha256:84795f06dbc78819bb7e506ed3e95515e09a4ca9327f01d2de518d431d9e12da
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -316,7 +320,7 @@ services:
     healthcheck: *ready-node
 
   notification:
-    image: victoriamutruc/notification:4.0.0@sha256:c2e0a4fa603640d9d6fe8603388ff70949a92b96c84b7258071cc7177f9a2f27
+    image: victoriamutruc/notification:5.0.1@sha256:5377a28397faaa119cc90252b2779fc771042d3bbf4896dae5f6e338fe08d747
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -353,7 +357,7 @@ services:
     healthcheck: *ready-node
 
   guild:
-    image: mihaelacatan/guild-service:4.0.0@sha256:b5636ab96411277abac11e9515edb82534800e802f081e715244def01ba9d138
+    image: mihaelacatan/guild-service:5.0.1@sha256:f600121182b34e279a74e369be51d39f92826d67dcae761b5756f4d8f1366ea4
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -412,7 +416,7 @@ services:
       retries: 10
 
   registry:
-    image: mihaelacatan/package-registry-service:4.0.0@sha256:d9f9067481beeacaf2beeda512422018b3c91d9f4c8f490c2ba63ca7fc1c91cd
+    image: mihaelacatan/package-registry-service:5.0.1@sha256:170e69899d592dc10b3a11e1c7adb47ec22bdc7c2ddccce69b0ec67059d147e1
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -452,7 +456,7 @@ services:
     healthcheck: *ready-node
 
   battle:
-    image: patriciamoraru/battle:4.0.1@sha256:3117a21eb09ca0aa5e85039d2eaa26541f6dd8edee3dab367ea732b73082d409
+    image: patriciamoraru/battle:5.0.2@sha256:1447e698be3715da7f394aedfd40f034a6abebd84cbeb4527255f4d3729f45f6
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -495,7 +499,7 @@ services:
       retries: 12
 
   map:
-    image: sergedbs/map:4.0.1@sha256:eeb02a6fad0bd761fed4c82032a18949a8c6399d6ffa8b7ba9b39d0757f3b8f5
+    image: sergedbs/map:5.0.0@sha256:afe5d46219fd928b08175c26d386d40879742cb6f4c4d9263dea2a74962261ca
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -533,7 +537,7 @@ services:
     healthcheck: *ready-dotnet-8080
 
   monster-raid:
-    image: sergedbs/monster-raid:4.0.1@sha256:4ef141622e2eb82a5d335542d1592867a7113f3f42b4c6af9ee7f13b0bd13bb4
+    image: sergedbs/monster-raid:5.0.0@sha256:3d7d845c4b0bcc074c4e9349eaf926349a10563fa7c1ca9659f1bdf5b8980fb2
     restart: unless-stopped
     pull_policy: always
     deploy:
@@ -569,7 +573,7 @@ services:
     healthcheck: *ready-dotnet-8080
 
   gateway:
-    image: victoriamutruc/gateway:4.0.1@sha256:95b977df4c8041b8779e339960fef1224708dfeca38750d70036801621992012
+    image: victoriamutruc/gateway:5.0.1@sha256:ce5812e5a48b2693d1657fb356aaa867d3bc959da90287e0e8661f042abf50b2
     restart: unless-stopped
     pull_policy: always
     <<: *logs
