@@ -1767,8 +1767,8 @@ and role in one PostGIS-enabled PostgreSQL container.
 | User Management | `patriciamoraru/user-management:5.0.2` | `sha256:9810adac62bc4f1b17faf0eee481dd60eb3fff131b4afad68567c56254e0cc9c` | internal |
 | Tamagotchi | `victoriamutruc/tamagotchi:5.0.1` | `sha256:84795f06dbc78819bb7e506ed3e95515e09a4ca9327f01d2de518d431d9e12da` | internal |
 | Battle | `patriciamoraru/battle:5.0.1` | `sha256:91184d8f6d2a0bc746a8608bba21ed913b479b6ca7bc92967921c89a2eea95f4` | internal |
-| Guild | `mihaelacatan/guild-service:5.0.0` | `sha256:14aad0dc97630b0ae4c11635e641bcf6e0949135fef08e3454b0b431724d303a` | internal; socket balancer 3004 |
-| Package Registry | `mihaelacatan/package-registry-service:5.0.0` | `sha256:1ce33681c9af9ca52350f5136fd7e405c75d8d40df533316b55d0ceffd84ebf0` | internal |
+| Guild | `mihaelacatan/guild-service:5.0.1` | `sha256:f600121182b34e279a74e369be51d39f92826d67dcae761b5756f4d8f1366ea4` | internal; socket balancer 3004 |
+| Package Registry | `mihaelacatan/package-registry-service:5.0.1` | `sha256:170e69899d592dc10b3a11e1c7adb47ec22bdc7c2ddccce69b0ec67059d147e1` | internal |
 | Map | `sergedbs/map:5.0.0` | `sha256:afe5d46219fd928b08175c26d386d40879742cb6f4c4d9263dea2a74962261ca` | internal |
 | Monster Raid | `sergedbs/monster-raid:5.0.0` | `sha256:3d7d845c4b0bcc074c4e9349eaf926349a10563fa7c1ca9659f1bdf5b8980fb2` | internal |
 | Notification | `victoriamutruc/notification:5.0.1` | `sha256:5377a28397faaa119cc90252b2779fc771042d3bbf4896dae5f6e338fe08d747` | internal |
